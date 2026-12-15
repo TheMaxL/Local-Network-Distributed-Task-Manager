@@ -2,14 +2,14 @@
  * queue.h - FIFO job-id queue for the LAN-Tasker server (M2).
  *
  * Capacity is MAX_JOBS. Production caller is dispatch.c; unit tests call
- * these entry points directly.
+ * these entry points directly. M3 should use dispatch.h, not this header.
  */
 #ifndef LANTASKER_QUEUE_H
 #define LANTASKER_QUEUE_H
 
 #include <stdint.h>
 
-#include "protocol.h"
+#include "config.h"
 
 void     queue_init(void);
 int      queue_count(void);

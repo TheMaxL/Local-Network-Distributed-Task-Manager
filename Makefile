@@ -17,7 +17,9 @@ endif
 OPT     ?= -O2 -g
 SAN      ?=
 CFLAGS   := -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wpedantic \
-            -Icommon -Iserver -MMD -MP $(OPT) $(SAN) $(CFLAGS_EXTRA)
+            -Icommon -MMD -MP $(OPT) $(SAN) $(CFLAGS_EXTRA)
+# server/ headers only for server objects and queue/dispatch unit tests
+SERVER_INC := -Iserver
 LDFLAGS  += $(SAN)
 LDLIBS   +=
 
@@ -105,7 +107,19 @@ $(BIN)/test_dispatch: $(BUILD)/tests/unit/test_dispatch.o \
 $(BIN)/test_%: $(BUILD)/tests/unit/test_%.o $(COMMON_OBJS) | $(BIN)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-# ---- compile rule --------------------------------------------------------
+# ---- compile rules -------------------------------------------------------
+$(BUILD)/server/%.o: server/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(SERVER_INC) -c -o $@ $<
+
+$(BUILD)/tests/unit/test_queue.o: tests/unit/test_queue.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(SERVER_INC) -c -o $@ $<
+
+$(BUILD)/tests/unit/test_dispatch.o: tests/unit/test_dispatch.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(SERVER_INC) -c -o $@ $<
+
 $(BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
