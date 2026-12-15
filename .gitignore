@@ -8,3 +8,7 @@
 
 # Local helper files (not for the remote)
 .github/pr-body-*.md
+
+# Editor / agent tooling
+.claude/
+.cursor/
