@@ -119,6 +119,28 @@ static void test_init_clears(void)
     CHECK(queue_peek(0) == 0);
 }
 
+static void test_remove_head_tail_after_wrap(void)
+{
+    uint32_t i;
+    uint32_t id;
+
+    queue_init();
+    for (i = 1; i <= 8; i++)
+        CHECK(queue_push_back(i) == 0);
+    for (i = 0; i < 5; i++)
+        CHECK(queue_pop_front(&id) == 0);
+    for (i = 100; i <= 104; i++)
+        CHECK(queue_push_back(i) == 0); /* wrapped fill: 6,7,8,100..104 */
+
+    CHECK(queue_remove(6) == 0);   /* head after wrap */
+    CHECK(queue_remove(104) == 0); /* tail */
+    CHECK(queue_peek(0) == 7);
+    CHECK(queue_push_front(1) == 0); /* push_front across wrap seam */
+    CHECK(queue_peek(0) == 1);
+    CHECK(queue_pop_front(&id) == 0 && id == 1);
+    CHECK(queue_pop_front(&id) == 0 && id == 7);
+}
+
 int main(void)
 {
     test_empty_pop();
@@ -128,6 +150,7 @@ int main(void)
     test_reject_zero_and_dup();
     test_fill_and_wrap();
     test_init_clears();
+    test_remove_head_tail_after_wrap();
 
     if (failures) {
         fprintf(stderr, "%d check(s) failed\n", failures);
