@@ -31,6 +31,7 @@ static int assign_fail_worker; /* if nonzero, that worker_id fails assign */
 static int assign_keep_idle;   /* if 1, do not clear idle (tests holds_active) */
 static int assign_lost_worker; /* if nonzero, call worker_lost(this) in assign */
 static int assign_lost_as_ok;  /* if 1, return 0 after nested worker_lost */
+static int assign_nested_try_fail; /* call dispatch_try then return -1 */
 
 static int mock_is_idle(uint32_t worker_id, void *user)
 {
@@ -45,6 +46,12 @@ static int mock_assign(uint32_t worker_id, uint32_t job_id, void *user)
     (void)user;
     if (assign_fail_worker != 0 && (int)worker_id == assign_fail_worker)
         return -1;
+
+    if (assign_nested_try_fail) {
+        (void)job_id;
+        dispatch_try(); /* nested: must defer, not clear failed guards */
+        return -1;
+    }
 
     if (assign_lost_worker != 0 && (int)worker_id == assign_lost_worker) {
         (void)dispatch_worker_lost((uint32_t)assign_lost_worker);
@@ -71,6 +78,7 @@ static void mock_reset(void)
     assign_keep_idle = 0;
     assign_lost_worker = 0;
     assign_lost_as_ok = 0;
+    assign_nested_try_fail = 0;
 }
 
 static void setup(void)
@@ -382,6 +390,45 @@ static void test_assign_reentry_lost_ok_solo(void)
     CHECK(queue_peek(0) == id);
 }
 
+static void test_nested_try_fail_does_not_loop(void)
+{
+    job_info_t info;
+    uint32_t id;
+
+    /*
+     * assign calls dispatch_try then fails. Deferred retry must keep the
+     * failed-worker guard or this call never returns to the poll loop.
+     */
+    setup();
+    mock_idle[1] = 1;
+    CHECK(dispatch_worker_add(1) == 0);
+    assign_nested_try_fail = 1;
+    id = commit_new();
+    dispatch_try();
+    CHECK(assign_n == 0);
+    CHECK(dispatch_job_info(id, &info) == 0);
+    CHECK(info.state == JOB_QUEUED);
+    CHECK(queue_peek(0) == id);
+}
+
+static void test_id_space_exhaustion(void)
+{
+    uint32_t id;
+    uint32_t again;
+
+    setup();
+    dispatch_debug_set_next_job_id(UINT32_MAX);
+    id = dispatch_job_reserve();
+    CHECK(id == UINT32_MAX);
+    CHECK(dispatch_job_reserve() == 0); /* exhausted; no wrap to 1 */
+
+    dispatch_job_abandon(id); /* unpublished final id restores it */
+    again = dispatch_job_reserve();
+    CHECK(again == UINT32_MAX);
+    CHECK(dispatch_job_commit(again) == 0);
+    CHECK(dispatch_job_reserve() == 0); /* exhausted again after commit */
+}
+
 static void test_cancel_head_and_middle(void)
 {
     job_info_t info;
@@ -503,11 +550,13 @@ int main(void)
     test_idle_disconnect_and_double_lost();
     test_assign_reentry_lost_fail();
     test_assign_reentry_lost_ok_solo();
+    test_nested_try_fail_does_not_loop();
     test_cancel_head_and_middle();
     test_cancel();
     test_finish_requires_running();
     test_release_does_not_reuse_id();
     test_reserve_full_and_abandon();
+    test_id_space_exhaustion();
 
     if (failures) {
         fprintf(stderr, "%d check(s) failed\n", failures);
