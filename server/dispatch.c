@@ -101,11 +101,15 @@ static int hook_assign(uint32_t worker_id, uint32_t job_id)
     return hooks.assign_job(worker_id, job_id, hooks.user);
 }
 
-static void advance_next_job_id(void)
+/* next_job_id == 0 means the u32 id space is exhausted (after UINT32_MAX). */
+static int advance_next_job_id(void)
 {
+    if (next_job_id == UINT32_MAX) {
+        next_job_id = 0;
+        return 0; /* exhausted */
+    }
     next_job_id++;
-    if (next_job_id == 0)
-        next_job_id = 1;
+    return 1;
 }
 
 void dispatch_init(const dispatch_hooks_t *h)
@@ -122,6 +126,12 @@ void dispatch_init(const dispatch_hooks_t *h)
         hooks = *h;
     else
         memset(&hooks, 0, sizeof hooks);
+}
+
+/* Unit-test seam: set the next id to hand out (0 = already exhausted). */
+void dispatch_debug_set_next_job_id(uint32_t id)
+{
+    next_job_id = id;
 }
 
 int dispatch_worker_add(uint32_t worker_id)
@@ -185,6 +195,9 @@ uint32_t dispatch_job_reserve(void)
 {
     int i;
 
+    if (next_job_id == 0)
+        return 0; /* id space exhausted */
+
     for (i = 0; i < MAX_JOBS; i++) {
         if (jobs[i].id == 0) {
             uint32_t id = next_job_id;
@@ -192,7 +205,7 @@ uint32_t dispatch_job_reserve(void)
             jobs[i].id = id;
             jobs[i].state = JOB_STATE_RESERVED;
             jobs[i].worker_id = 0;
-            advance_next_job_id();
+            (void)advance_next_job_id();
             return id;
         }
     }
@@ -218,8 +231,9 @@ void dispatch_job_abandon(uint32_t job_id)
 
     if (!s || s->state != JOB_STATE_RESERVED)
         return;
-    /* Never published: allow the same id to be handed out again. */
-    if (job_id + 1 == next_job_id || (next_job_id == 1 && job_id == UINT32_MAX))
+    /* Never published: restore this id as the next to hand out. */
+    if (job_id + 1 == next_job_id ||
+        (job_id == UINT32_MAX && next_job_id == 0))
         next_job_id = job_id;
     memset(s, 0, sizeof *s);
 }
@@ -319,10 +333,11 @@ void dispatch_try(void)
     }
 
     try_depth = 1;
+    /* Keep failed_ids for the whole outer call, including deferred retries. */
+    failed_n = 0;
 
 again:
     deferred_try = 0;
-    failed_n = 0;
 
     while (queue_count() > 0) {
         int tried;

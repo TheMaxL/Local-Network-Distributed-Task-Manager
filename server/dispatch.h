@@ -11,7 +11,10 @@
  *     ERR_NONE, ERR_NO_SUCH_JOB, or ERR_NOT_CANCELLABLE (never negative —
  *     do not use `if (cancel(...) < 0)`).
  *   dispatch_job_reserve:
- *     nonzero job id, or 0 if the slot table is full.
+ *     nonzero job id, or 0 if the slot table is full OR the u32 id space is
+ *     exhausted (after UINT32_MAX was issued). Released ids are never reused.
+ *     Abandoning an unpublished reservation of the final id (UINT32_MAX)
+ *     restores that id so the next reserve can succeed again.
  *   dispatch_worker_lost:
  *     the job id that was requeued, or 0. That id may already be ASSIGNED
  *     again if another idle worker took it inside the call.
@@ -53,9 +56,12 @@ void     dispatch_init(const dispatch_hooks_t *hooks);
 int      dispatch_worker_add(uint32_t worker_id); /* 0 / -1 */
 uint32_t dispatch_worker_lost(uint32_t worker_id); /* requeued job_id or 0 */
 
-uint32_t dispatch_job_reserve(void); /* monotonic id, or 0 if full */
+uint32_t dispatch_job_reserve(void); /* monotonic id, or 0 if full/exhausted */
 int      dispatch_job_commit(uint32_t job_id); /* 0 / -1; QUEUED + push_back */
-void     dispatch_job_abandon(uint32_t job_id); /* drop a reserved slot */
+void     dispatch_job_abandon(uint32_t job_id); /* drop reserved; may restore id */
+
+/* Unit tests only: set next id to issue (0 = exhausted). */
+void     dispatch_debug_set_next_job_id(uint32_t id);
 
 int      dispatch_job_info(uint32_t job_id, job_info_t *out); /* 0 / -1 */
 int      dispatch_job_cancel(uint32_t job_id); /* ERR_* above */
