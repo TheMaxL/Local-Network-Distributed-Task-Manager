@@ -1,17 +1,16 @@
 /*
- * session.c - connect to the server and say HELLO (M5). See session.h.
+ * session.c - connect to the server, say HELLO, receive replies (M5).
+ * See session.h.
  */
 #include "session.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-#include "protocol.h"
 #include "shim.h" /* TEMPORARY: becomes "transport.h" once M6 is merged */
 
 /* HELLO payload: u8 role, then our hostname as u16 length + bytes. */
@@ -48,27 +47,44 @@ static void print_server_error(const uint8_t *payload, uint32_t payload_len)
             (const char *)(payload + 5));
 }
 
-/* Wait for the server's answer to HELLO. Returns 0 if it accepted us. */
+int session_receive(int server_fd, uint8_t expected_type,
+                    pkt_header_t *header_out, uint8_t **payload_out)
+{
+    *payload_out = NULL;
+    if (recv_packet(server_fd, header_out, payload_out) != TRANSPORT_OK) {
+        fprintf(stderr, "client: connection lost or reply damaged\n");
+        return -1;
+    }
+    if (header_out->type == expected_type)
+        return 0;
+
+    if (header_out->type == MSG_ERROR)
+        print_server_error(*payload_out, header_out->payload_len);
+    else
+        fprintf(stderr, "client: expected %s from the server, got %s\n",
+                proto_type_name(expected_type),
+                proto_type_name(header_out->type));
+    free(*payload_out);
+    *payload_out = NULL;
+    return -1;
+}
+
+/* ACK payload: u8 acked_type, u32 id. Returns 0 if the server accepted us. */
 static int receive_hello_ack(int server_fd)
 {
     pkt_header_t header;
-    uint8_t *payload = NULL;
-    int accepted = 0;
+    uint8_t *payload;
+    int is_for_hello;
 
-    if (recv_packet(server_fd, &header, &payload) != TRANSPORT_OK) {
-        fprintf(stderr, "client: no valid reply to HELLO\n");
+    if (session_receive(server_fd, MSG_ACK, &header, &payload) != 0)
+        return -1;
+    is_for_hello = header.payload_len == 5 && get_u8(payload) == MSG_HELLO;
+    free(payload);
+    if (!is_for_hello) {
+        fprintf(stderr, "client: the server's ACK is not for our HELLO\n");
         return -1;
     }
-    if (header.type == MSG_ERROR)
-        print_server_error(payload, header.payload_len);
-    else if (header.type == MSG_ACK && header.payload_len == 5 &&
-             get_u8(payload) == MSG_HELLO)
-        accepted = 1;
-    else
-        fprintf(stderr, "client: expected ACK for HELLO, got %s\n",
-                proto_type_name(header.type));
-    free(payload);
-    return accepted ? 0 : -1;
+    return 0;
 }
 
 int session_open(const char *server_ip)
@@ -76,6 +92,7 @@ int session_open(const char *server_ip)
     struct in_addr parsed_ip; /* only used to check the text */
     int server_fd;
 
+    /* inet_pton turns IP text into the 4 bytes the network uses; 1 = valid */
     if (inet_pton(AF_INET, server_ip, &parsed_ip) != 1) {
         fprintf(stderr, "client: '%s' is not an IP address like 192.168.1.10\n",
                 server_ip);
