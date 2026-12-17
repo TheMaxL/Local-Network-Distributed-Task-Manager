@@ -1,6 +1,7 @@
 # Build outputs
 /bin/
 /build/
+/demo/
 
 # Runtime dirs (also removed by make distclean)
 /staging/
