@@ -1,0 +1,14 @@
+# Build outputs
+/bin/
+/build/
+
+# Runtime dirs (also removed by make distclean)
+/staging/
+/workdir.*/
+
+# Local helper files (not for the remote)
+.github/pr-body-*.md
+
+# Editor / agent tooling
+.claude/
+.cursor/
