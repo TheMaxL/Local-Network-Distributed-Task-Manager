@@ -4,6 +4,7 @@
 #   make server       build one binary (also: worker, client)
 #   make test         build and run unit tests (tests/unit/test_*.c)
 #   make integration  run tests/integration/run_local.sh
+#   make test-server  test bin/server against fake workers/clients (python3)
 #   make debug        clean rebuild with -O0 and ASan/UBSan
 #   make clean        remove build/ and bin/
 #   make distclean    clean + runtime dirs (staging/, workdir.*/)
@@ -45,7 +46,7 @@ MISSING := $(filter-out $(READY),$(PROGS))
 ALL_OBJS := $(COMMON_OBJS) $(SERVER_OBJS) $(WORKER_OBJS) $(CLIENT_OBJS) \
             $(TEST_SRCS:%.c=$(BUILD)/%.o)
 
-.PHONY: all $(PROGS) tests test integration debug clean distclean
+.PHONY: all $(PROGS) tests test test-server integration debug clean distclean
 # Keep objects built through pattern-rule chains (e.g. test objects).
 .SECONDARY:
 
@@ -72,6 +73,10 @@ integration: all
 	else \
 	    echo "integration: tests/integration/run_local.sh not written yet"; exit 1; \
 	fi
+
+# Needs python3 and free ports; does not need the worker or client binaries.
+test-server: server
+	python3 tests/integration/test_server.py $(BIN)/server
 
 debug:
 	$(MAKE) clean
@@ -104,6 +109,20 @@ $(BIN)/test_dispatch: $(BUILD)/tests/unit/test_dispatch.o \
         $(COMMON_OBJS) | $(BIN)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
+# Server I/O tests (M3).
+$(BIN)/test_shim: $(BUILD)/tests/unit/test_shim.o $(BUILD)/server/shim.o \
+        $(COMMON_OBJS) | $(BIN)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+$(BIN)/test_conn: $(BUILD)/tests/unit/test_conn.o $(BUILD)/server/conn.o \
+        $(BUILD)/server/shim.o $(COMMON_OBJS) | $(BIN)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+$(BIN)/test_staging: $(BUILD)/tests/unit/test_staging.o \
+        $(BUILD)/server/staging.o $(BUILD)/server/conn.o \
+        $(BUILD)/server/shim.o $(COMMON_OBJS) | $(BIN)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
 $(BIN)/test_%: $(BUILD)/tests/unit/test_%.o $(COMMON_OBJS) | $(BIN)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
@@ -117,6 +136,11 @@ $(BUILD)/tests/unit/test_queue.o: tests/unit/test_queue.c
 	$(CC) $(CFLAGS) $(SERVER_INC) -c -o $@ $<
 
 $(BUILD)/tests/unit/test_dispatch.o: tests/unit/test_dispatch.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(SERVER_INC) -c -o $@ $<
+
+$(BUILD)/tests/unit/test_shim.o $(BUILD)/tests/unit/test_conn.o \
+$(BUILD)/tests/unit/test_staging.o: $(BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(SERVER_INC) -c -o $@ $<
 
