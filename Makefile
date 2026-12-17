@@ -18,6 +18,8 @@ OPT     ?= -O2 -g
 SAN      ?=
 CFLAGS   := -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wpedantic \
             -Icommon -MMD -MP $(OPT) $(SAN) $(CFLAGS_EXTRA)
+# server/ headers only for server objects and queue/dispatch unit tests
+SERVER_INC := -Iserver
 LDFLAGS  += $(SAN)
 LDLIBS   +=
 
@@ -91,11 +93,33 @@ $(BIN)/worker: $(WORKER_OBJS) $(COMMON_OBJS) | $(BIN)
 $(BIN)/client: $(CLIENT_OBJS) $(COMMON_OBJS) | $(BIN)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-# Unit tests link only against common/ code.
+# Unit tests link only against common/ code by default.
+# Queue/dispatch tests also need their server objects (explicit recipes).
+$(BIN)/test_queue: $(BUILD)/tests/unit/test_queue.o \
+        $(BUILD)/server/queue.o $(COMMON_OBJS) | $(BIN)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+$(BIN)/test_dispatch: $(BUILD)/tests/unit/test_dispatch.o \
+        $(BUILD)/server/queue.o $(BUILD)/server/dispatch.o \
+        $(COMMON_OBJS) | $(BIN)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
 $(BIN)/test_%: $(BUILD)/tests/unit/test_%.o $(COMMON_OBJS) | $(BIN)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-# ---- compile rule --------------------------------------------------------
+# ---- compile rules -------------------------------------------------------
+$(BUILD)/server/%.o: server/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(SERVER_INC) -c -o $@ $<
+
+$(BUILD)/tests/unit/test_queue.o: tests/unit/test_queue.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(SERVER_INC) -c -o $@ $<
+
+$(BUILD)/tests/unit/test_dispatch.o: tests/unit/test_dispatch.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(SERVER_INC) -c -o $@ $<
+
 $(BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
