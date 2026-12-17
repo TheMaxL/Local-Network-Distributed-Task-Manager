@@ -7,12 +7,22 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include "jobstatus.h"
 #include "session.h"
 #include "shim.h" /* TEMPORARY: becomes "transport.h" once M6 is merged */
 
 /* Bytes per job in LIST_RESP before the command text:
  * u32 job_id, u8 state, u32 worker_id, u16 command length. */
 #define LIST_ENTRY_FIXED_SIZE 11u
+
+/* These requests have no payload; the job id, if any, is in the header. */
+static int send_request(int server_fd, uint8_t request_type, uint32_t job_id)
+{
+    if (send_packet(server_fd, request_type, job_id, NULL, 0) == TRANSPORT_OK)
+        return 0;
+    fprintf(stderr, "client: could not send the request\n");
+    return -1;
+}
 
 /* ---- list ---------------------------------------------------------------- */
 
@@ -77,11 +87,8 @@ static int request_list(int server_fd)
     uint8_t *payload;
     int result;
 
-    if (send_packet(server_fd, MSG_LIST_REQ, 0, NULL, 0) != TRANSPORT_OK) {
-        fprintf(stderr, "client: could not send the request\n");
-        return EXIT_FAILURE;
-    }
-    if (session_receive(server_fd, MSG_LIST_RESP, &header, &payload) != 0)
+    if (send_request(server_fd, MSG_LIST_REQ, 0) != 0 ||
+        session_receive(server_fd, MSG_LIST_RESP, &header, &payload) != 0)
         return EXIT_FAILURE;
 
     result = print_job_list(payload, header.payload_len);
@@ -105,20 +112,61 @@ int cmd_list(const char *server)
     return exit_code;
 }
 
-/* ---- status, cancel ------------------------------------------------------ */
+/* ---- status -------------------------------------------------------------- */
 
-/* TODO: placeholders. */
+/* Ask for one job's status on an open connection and print it. */
+static int request_status(int server_fd, uint32_t job_id)
+{
+    pkt_header_t header;
+    job_status_t status;
+    uint8_t *payload;
+    int result;
+
+    if (send_request(server_fd, MSG_STATUS_REQ, job_id) != 0 ||
+        session_receive(server_fd, MSG_JOB_STATUS, &header, &payload) != 0)
+        return EXIT_FAILURE;
+
+    result = job_status_parse(payload, header.payload_len, &status);
+    if (result == 0)
+        result = job_status_print(job_id, &status);
+    free(payload);
+    return result == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
 
 int cmd_status(const char *server, uint32_t job_id)
 {
-    fprintf(stderr, "status of job %lu on %s: not implemented yet\n",
-            (unsigned long)job_id, server);
-    return EXIT_FAILURE;
+    int server_fd = session_open(server);
+    int exit_code;
+
+    if (server_fd < 0)
+        return EXIT_FAILURE;
+    exit_code = request_status(server_fd, job_id);
+    close(server_fd);
+    return exit_code;
+}
+
+/* ---- cancel -------------------------------------------------------------- */
+
+/* Ask to cancel one job on an open connection. Only queued jobs can be. */
+static int request_cancel(int server_fd, uint32_t job_id)
+{
+    uint32_t cancelled_id;
+
+    if (send_request(server_fd, MSG_CANCEL_REQ, job_id) != 0 ||
+        session_receive_ack(server_fd, MSG_CANCEL_REQ, &cancelled_id) != 0)
+        return EXIT_FAILURE;
+    printf("job %lu: CANCELLED\n", (unsigned long)cancelled_id);
+    return EXIT_SUCCESS;
 }
 
 int cmd_cancel(const char *server, uint32_t job_id)
 {
-    fprintf(stderr, "cancel job %lu on %s: not implemented yet\n",
-            (unsigned long)job_id, server);
-    return EXIT_FAILURE;
+    int server_fd = session_open(server);
+    int exit_code;
+
+    if (server_fd < 0)
+        return EXIT_FAILURE;
+    exit_code = request_cancel(server_fd, job_id);
+    close(server_fd);
+    return exit_code;
 }

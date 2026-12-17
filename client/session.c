@@ -69,27 +69,29 @@ int session_receive(int server_fd, uint8_t expected_type,
     return -1;
 }
 
-/* ACK payload: u8 acked_type, u32 id. Returns 0 if the server accepted us. */
-static int receive_hello_ack(int server_fd)
+/* ACK payload: u8 acked_type, u32 id. */
+int session_receive_ack(int server_fd, uint8_t request_type, uint32_t *id_out)
 {
     pkt_header_t header;
     uint8_t *payload;
-    int is_for_hello;
+    int is_for_request;
 
     if (session_receive(server_fd, MSG_ACK, &header, &payload) != 0)
         return -1;
-    is_for_hello = header.payload_len == 5 && get_u8(payload) == MSG_HELLO;
+    is_for_request = header.payload_len == 5 && get_u8(payload) == request_type;
+    if (is_for_request)
+        *id_out = get_u32(payload + 1);
+    else
+        fprintf(stderr, "client: the server's ACK is not for our %s\n",
+                proto_type_name(request_type));
     free(payload);
-    if (!is_for_hello) {
-        fprintf(stderr, "client: the server's ACK is not for our HELLO\n");
-        return -1;
-    }
-    return 0;
+    return is_for_request ? 0 : -1;
 }
 
 int session_open(const char *server_ip)
 {
     struct in_addr parsed_ip; /* only used to check the text */
+    uint32_t ack_id;          /* always 0 for a client's HELLO */
     int server_fd;
 
     /* inet_pton turns IP text into the 4 bytes the network uses; 1 = valid */
@@ -109,7 +111,7 @@ int session_open(const char *server_ip)
         close(server_fd);
         return -1;
     }
-    if (receive_hello_ack(server_fd) != 0) {
+    if (session_receive_ack(server_fd, MSG_HELLO, &ack_id) != 0) {
         close(server_fd);
         return -1;
     }

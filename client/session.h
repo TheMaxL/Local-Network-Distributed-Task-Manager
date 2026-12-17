@@ -22,4 +22,10 @@ int session_open(const char *server_ip);
 int session_receive(int server_fd, uint8_t expected_type,
                     pkt_header_t *header_out, uint8_t **payload_out);
 
+/*
+ * Wait for the ACK to a request we sent. Returns 0 and the id in it (the job
+ * id for JOB_SUBMIT and CANCEL_REQ), or prints the reason and returns -1.
+ */
+int session_receive_ack(int server_fd, uint8_t request_type, uint32_t *id_out);
+
 #endif /* LANTASKER_SESSION_H */
