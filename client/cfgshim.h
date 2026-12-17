@@ -14,12 +14,14 @@
 #include <string.h>
 
 #include "config.h"
+#include "taskcfg.h"
 
 typedef struct {
     int  has_command;
     int  has_inputs;
     int  has_timeout;
     int  input_count;
+    int  timeout_s;
     char inputs[MAX_INPUTS][MAX_FILENAME + 1]; /* bare file names */
 } task_cfg_t;
 
@@ -108,6 +110,10 @@ static inline const char *cfg_read_line(task_cfg_t *cfg, char *line)
         if (digit_count == 0 || digit_count > 9 || value[digit_count] != '\0' ||
             strspn(value, "0") == digit_count)
             return "Timeout must be a whole number of seconds, 1 or more";
+
+        cfg->timeout_s = atoi(value);
+        if (cfg->timeout_s > TASKCFG_MAX_TIMEOUT_S)
+            return "Timeout is over 86400 seconds";
         return NULL;
     }
     return "unknown key (use CMD, Inputs or Timeout)";
