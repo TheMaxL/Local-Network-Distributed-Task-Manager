@@ -26,28 +26,28 @@ static int usage(void)
     return EXIT_USAGE;
 }
 
-/* Turn "7" into 7. Returns 0, or -1 if s is not a whole number from 1 up. */
-static int parse_job_id(const char *s, uint32_t *id)
+/* Turn "7" into 7. Returns 0, or -1 if text is not a whole number from 1 up. */
+static int parse_job_id(const char *text, uint32_t *job_id)
 {
-    uint64_t n = 0;
+    uint64_t value = 0; /* the number read so far */
 
-    for (const char *p = s; *p; p++) {
-        if (*p < '0' || *p > '9')
+    for (int i = 0; text[i] != '\0'; i++) {
+        if (text[i] < '0' || text[i] > '9')
             return -1;
-        n = n * 10 + (uint64_t)(*p - '0');
-        if (n > UINT32_MAX) /* job ids are u32 on the wire */
+        value = value * 10 + (uint64_t)(text[i] - '0');
+        if (value > UINT32_MAX) /* job ids are u32 on the wire */
             return -1;
     }
-    if (n == 0) /* also catches an empty string; 0 means "no job" */
+    if (value == 0) /* also catches empty text; 0 means "no job" */
         return -1;
-    *id = (uint32_t)n;
+    *job_id = (uint32_t)value;
     return 0;
 }
 
 int main(int argc, char **argv)
 {
     const char *server = DEFAULT_SERVER;
-    const char *cmd, *arg;
+    const char *command, *argument;
     uint32_t job_id;
     int i = 1; /* argv[0] is the program name */
 
@@ -59,26 +59,27 @@ int main(int argc, char **argv)
     }
     if (i >= argc)
         return usage();
-    cmd = argv[i++];
+    command = argv[i++];
 
-    if (strcmp(cmd, "list") == 0)
+    if (strcmp(command, "list") == 0)
         return i == argc ? cmd_list(server) : usage();
 
     /* Every other command takes exactly one argument. */
     if (i + 1 != argc)
         return usage();
-    arg = argv[i];
+    argument = argv[i];
 
-    if (strcmp(cmd, "submit") == 0)
-        return cmd_submit(server, arg);
+    if (strcmp(command, "submit") == 0)
+        return cmd_submit(server, argument);
 
-    if (strcmp(cmd, "status") == 0 || strcmp(cmd, "cancel") == 0) {
-        if (parse_job_id(arg, &job_id) != 0) {
-            fprintf(stderr, "client: '%s' is not a valid job id\n", arg);
+    if (strcmp(command, "status") == 0 || strcmp(command, "cancel") == 0) {
+        if (parse_job_id(argument, &job_id) != 0) {
+            fprintf(stderr, "client: '%s' is not a valid job id\n", argument);
             return EXIT_USAGE;
         }
-        return strcmp(cmd, "status") == 0 ? cmd_status(server, job_id)
-                                          : cmd_cancel(server, job_id);
+        if (strcmp(command, "status") == 0)
+            return cmd_status(server, job_id);
+        return cmd_cancel(server, job_id);
     }
     return usage();
 }
