@@ -21,7 +21,7 @@
 #include "cfgshim.h" /* TEMPORARY: becomes "taskcfg.h" once M6 is merged */
 #include "jobstatus.h"
 #include "session.h"
-#include "shim.h"    /* TEMPORARY: becomes "transport.h" once M6 is merged */
+#include "transport.h"
 
 #define PATH_SIZE   4096
 #define EXIT_CTRL_C 130 /* what shells report for a program Ctrl-C stopped */

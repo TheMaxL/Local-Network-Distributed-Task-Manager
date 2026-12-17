@@ -11,7 +11,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "shim.h" /* TEMPORARY: becomes "transport.h" once M6 is merged */
+#include "transport.h"
 
 /* HELLO payload: u8 role, then our hostname as u16 length + bytes. */
 static int send_hello(int server_fd)

@@ -9,7 +9,7 @@
 
 #include "jobstatus.h"
 #include "session.h"
-#include "shim.h" /* TEMPORARY: becomes "transport.h" once M6 is merged */
+#include "transport.h"
 
 /* Bytes per job in LIST_RESP before the command text:
  * u32 job_id, u8 state, u32 worker_id, u16 command length. */
