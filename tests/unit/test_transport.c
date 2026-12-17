@@ -3,7 +3,6 @@
 #include "protocol.h"
 #include "crc32.h"
 
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,37 +10,28 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-struct send_arg {
-    int fd;
-    uint8_t type;
-    uint32_t job_id;
-    const char *payload;
-    uint32_t len;
-    int result;
-};
-
-static void *sender_thread(void *arg) {
-    struct send_arg *a = (struct send_arg *)arg;
-    a->result = send_packet(a->fd, a->type, a->job_id, a->payload, a->len);
-    return NULL;
-}
-
 static void test_packet_roundtrip(void) {
     int sv[2];
     TEST_ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
 
     const char *msg = "hello lan-tasker";
-    struct send_arg arg = { sv[1], MSG_ACK, 42, msg, (uint32_t)strlen(msg), -1 };
-    pthread_t th;
-    pthread_create(&th, NULL, sender_thread, &arg);
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(sv[0]);
+        int r = send_packet(sv[1], MSG_ACK, 42, msg, (uint32_t)strlen(msg));
+        _exit(r == TRANSPORT_OK ? 0 : 1);
+    }
+    close(sv[1]);
 
     pkt_header_t hdr;
     uint8_t *payload = NULL;
     int rc = recv_packet(sv[0], &hdr, &payload);
-    pthread_join(th, NULL);
+
+    int status = 0;
+    waitpid(pid, &status, 0);
 
     TEST_ASSERT_EQ(rc, TRANSPORT_OK);
-    TEST_ASSERT_EQ(arg.result, TRANSPORT_OK);
+    TEST_ASSERT(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     TEST_ASSERT_EQ(hdr.type, MSG_ACK);
     TEST_ASSERT_EQ(hdr.job_id, 42);
     TEST_ASSERT_EQ(hdr.payload_len, strlen(msg));
@@ -49,21 +39,26 @@ static void test_packet_roundtrip(void) {
 
     free(payload);
     close(sv[0]);
-    close(sv[1]);
 }
 
 static void test_empty_payload(void) {
     int sv[2];
     TEST_ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
 
-    struct send_arg arg = { sv[1], MSG_HELLO, 7, NULL, 0, -1 };
-    pthread_t th;
-    pthread_create(&th, NULL, sender_thread, &arg);
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(sv[0]);
+        int r = send_packet(sv[1], MSG_HELLO, 7, NULL, 0);
+        _exit(r == TRANSPORT_OK ? 0 : 1);
+    }
+    close(sv[1]);
 
     pkt_header_t hdr;
     uint8_t *payload = NULL;
     int rc = recv_packet(sv[0], &hdr, &payload);
-    pthread_join(th, NULL);
+
+    int status = 0;
+    waitpid(pid, &status, 0);
 
     TEST_ASSERT_EQ(rc, TRANSPORT_OK);
     TEST_ASSERT_EQ(hdr.type, MSG_HELLO);
@@ -72,7 +67,6 @@ static void test_empty_payload(void) {
     TEST_ASSERT(payload == NULL);
 
     close(sv[0]);
-    close(sv[1]);
 }
 
 static void test_crc_corruption(void) {

@@ -76,7 +76,7 @@ Two departures from the proposal, both listed in protocol.md §8:
 - **M3**: broadcast `SERVER_HERE` every 2 s on UDP 50000. Worker IDLE/BUSY lives in `server/workers.h`, not `protocol.h`. Delete `staging/<job_id>/` when the job finishes.
 - **M4**: listen for `SERVER_HERE`, send `HELLO`, send `JOB_STARTED` after `fork()`, then `JOB_RESULT`. A timeout gives exit code 124 with the `TIMED_OUT` flag.
 - **M5**: submit, status, list and cancel. Results arrive as the final `JOB_STATUS`.
-- **M6**: build send/recv on `pkt_header_encode`/`pkt_header_decode`. The `task.cfg` keys are `CMD`, `Inputs` and `Timeout`. The CRC tests are waiting on `crc32.c`.
+- **M6**: done. `common/crc32.c/h` (CRC32 + incremental update), `common/transport.c/h` (framed TCP/UDP I/O, chunked file transfer), `common/taskcfg.c/h` (`task.cfg` parser with keys `CMD`, `Inputs`, `Timeout`), and unit tests `test_crc32`, `test_transport`, `test_taskcfg` (all passing under `make test`).
 
 ## Git workflow
 
@@ -84,4 +84,75 @@ One branch per member (e.g. `m1-protocol`), a pull request into `main`, and at l
 
 ## Running / demo
 
-TODO (M6): run and demo steps once the binaries exist.
+### Prerequisites
+- Linux or WSL (Ubuntu)
+- `sudo apt install build-essential gdb`
+
+### Build
+```bash
+make
+```
+Binaries land in `bin/`: `bin/server`, `bin/worker`, `bin/client`. Targets whose `main.c` doesn't exist yet are skipped.
+
+### Demo (3 terminals)
+
+**Terminal 1 — server:**
+```bash
+./bin/server
+```
+Binds TCP `50001` for clients and workers, and broadcasts `SERVER_HERE` on UDP `50000` every 2 s.
+
+**Terminal 2 — worker:**
+```bash
+./bin/worker
+```
+Listens on UDP `50000`, auto-discovers the server from `SERVER_HERE` (no IP typed in), connects over TCP, sends `HELLO`, and waits for `JOB_ASSIGN`.
+
+**Terminal 3 — client:**
+```bash
+./bin/client submit examples/task.cfg
+```
+Parses `task.cfg`, opens a TCP connection to the server, uploads `task.cfg` plus every file listed under `Inputs`, and waits for the final `JOB_STATUS` carrying stdout, stderr and exit code.
+
+### Other client commands
+```bash
+./bin/client status <job_id>
+./bin/client list
+./bin/client cancel <job_id>
+```
+
+### Example `task.cfg`
+```ini
+# CMD is required; Inputs and Timeout are optional
+CMD=gcc main.c -o app && ./app in.txt > out.txt
+Inputs=main.c,in.txt
+Timeout=30
+```
+- `CMD` — shell command run via `/bin/sh -c` on the worker
+- `Inputs` — comma-separated bare filenames uploaded with the job (no `/`)
+- `Timeout` — seconds; defaults to `DEFAULT_TIMEOUT_S` (60) if omitted
+
+### Unit tests
+```bash
+make test
+```
+Builds and runs every `tests/unit/test_*.c` into `bin/test_*`:
+`test_protocol`, `test_crc32`, `test_transport`, `test_taskcfg`, `test_queue`, `test_dispatch`.
+
+### Integration test
+```bash
+make integration
+```
+Runs `tests/integration/run_local.sh`: starts a server and workers locally, submits jobs, kills a worker mid-job to verify requeue, and checks the returned results.
+
+### Debug build (ASan/UBSan)
+```bash
+make debug
+```
+Clean rebuild with `-O0 -g -fsanitize=address,undefined`.
+
+### Clean
+```bash
+make clean       # remove build/ and bin/
+make distclean   # clean + staging/ and workdir.*/
+```
