@@ -7,6 +7,8 @@
 #include "submit.h"
 
 #include <errno.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -21,7 +23,8 @@
 #include "session.h"
 #include "shim.h"    /* TEMPORARY: becomes "transport.h" once M6 is merged */
 
-#define PATH_SIZE 4096
+#define PATH_SIZE   4096
+#define EXIT_CTRL_C 130 /* what shells report for a program Ctrl-C stopped */
 
 typedef struct {
     const char *cfg_path;
@@ -144,10 +147,55 @@ static int upload_task(int server_fd, const task_t *task)
     return 0;
 }
 
-/* ---- step 3: the server's answer ----------------------------------------- */
+/* ---- step 3: wait for the result ------------------------------------------ */
 
-/* Receive one JOB_STATUS and print it. */
-static int receive_status(int server_fd, uint32_t job_id)
+static char stop_message[256]; /* what to print on Ctrl-C */
+
+/* Runs on Ctrl-C. Only a few functions are safe to call in here, so the
+ * message is prepared beforehand and printf is not used. */
+static void on_ctrl_c(int signal_number)
+{
+    ssize_t ignored = write(STDERR_FILENO, stop_message, strlen(stop_message));
+
+    (void)ignored;
+    (void)signal_number;
+    _exit(EXIT_CTRL_C);
+}
+
+/* If the server's computer dies or leaves the network, TCP does not tell us.
+ * Ask the kernel to check on it, so we give up after about a minute. */
+static void detect_dead_server(int server_fd)
+{
+    int enabled = 1, idle_seconds = 30, retry_seconds = 10, retries = 3;
+
+    setsockopt(server_fd, SOL_SOCKET, SO_KEEPALIVE, &enabled, sizeof enabled);
+    setsockopt(server_fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle_seconds,
+               sizeof idle_seconds);
+    setsockopt(server_fd, IPPROTO_TCP, TCP_KEEPINTVL, &retry_seconds,
+               sizeof retry_seconds);
+    setsockopt(server_fd, IPPROTO_TCP, TCP_KEEPCNT, &retries, sizeof retries);
+}
+
+/* Turn the job's ending into our own exit code (a program's is 0 to 255). */
+static int exit_code_for(const job_status_t *status)
+{
+    if (status->state == JOB_COMPLETED)
+        return EXIT_SUCCESS;
+    if (status->state == JOB_CANCELLED) /* it never ran, so it has no code */
+        return EXIT_CLIENT_FAILED;
+    if (status->flags & RES_TIMED_OUT)
+        return TIMEOUT_EXIT_CODE;
+    if (status->exit_code < 1 || status->exit_code > 255)
+        return EXIT_FAILURE; /* would not fit, and must not become 0 */
+    return status->exit_code;
+}
+
+/*
+ * Receive one JOB_STATUS and print it. Returns 0, or -1 on failure. When the
+ * job has ended, sets *is_done and *exit_code.
+ */
+static int receive_status(int server_fd, uint32_t job_id, int *is_done,
+                          int *exit_code)
 {
     pkt_header_t header;
     job_status_t status;
@@ -157,14 +205,47 @@ static int receive_status(int server_fd, uint32_t job_id)
     if (session_receive(server_fd, MSG_JOB_STATUS, &header, &payload) != 0)
         return -1;
     result = job_status_parse(payload, header.payload_len, &status);
-    if (result == 0)
+    if (result == 0) {
+        *is_done = proto_state_is_final(status.state);
+        *exit_code = exit_code_for(&status);
+        if (*is_done)
+            signal(SIGINT, SIG_DFL); /* "still running" is no longer true */
         result = job_status_print(job_id, &status);
+    }
     free(payload);
     return result;
 }
 
 /* Returns the exit code for the client program. */
-static int submit_task(int server_fd, const task_t *task)
+static int wait_for_result(int server_fd, const char *server, uint32_t job_id)
+{
+    int is_done = 0, exit_code = EXIT_CLIENT_FAILED;
+
+    snprintf(stop_message, sizeof stop_message,
+             "\nclient: stopped waiting; job %lu is still on the server.\n"
+             "Check on it with: client --server %s status %lu\n",
+             (unsigned long)job_id, server, (unsigned long)job_id);
+    signal(SIGINT, on_ctrl_c);
+    detect_dead_server(server_fd);
+
+    fprintf(stderr, "job %lu: submitted, waiting for the result "
+                    "(Ctrl-C stops the waiting, not the job)\n",
+            (unsigned long)job_id);
+    while (!is_done) {
+        if (receive_status(server_fd, job_id, &is_done, &exit_code) != 0) {
+            fprintf(stderr, "Check on the job with: "
+                            "client --server %s status %lu\n",
+                    server, (unsigned long)job_id);
+            return EXIT_CLIENT_FAILED;
+        }
+    }
+    return exit_code;
+}
+
+/* ---- all steps ------------------------------------------------------------ */
+
+/* Returns the exit code for the client program. */
+static int submit_task(int server_fd, const char *server, const task_t *task)
 {
     uint32_t job_id;
 
@@ -173,16 +254,11 @@ static int submit_task(int server_fd, const task_t *task)
          * sending, so this cannot wait forever, and print its answer. */
         shutdown(server_fd, SHUT_WR);
         (void)session_receive_ack(server_fd, MSG_JOB_SUBMIT, &job_id);
-        return EXIT_FAILURE;
+        return EXIT_CLIENT_FAILED;
     }
-    if (session_receive_ack(server_fd, MSG_JOB_SUBMIT, &job_id) != 0 ||
-        receive_status(server_fd, job_id) != 0) /* QUEUED */
-        return EXIT_FAILURE;
-
-    /* TODO: wait here for the final status instead of leaving. */
-    fprintf(stderr, "waiting for the result is not implemented yet; try: "
-                    "client status %lu\n", (unsigned long)job_id);
-    return EXIT_SUCCESS;
+    if (session_receive_ack(server_fd, MSG_JOB_SUBMIT, &job_id) != 0)
+        return EXIT_CLIENT_FAILED;
+    return wait_for_result(server_fd, server, job_id);
 }
 
 int cmd_submit(const char *server, const char *cfg_path)
@@ -196,11 +272,11 @@ int cmd_submit(const char *server, const char *cfg_path)
 
     task.cfg_path = cfg_path;
     if (load_task(&task) != 0)
-        return EXIT_FAILURE;
+        return EXIT_CLIENT_FAILED;
     server_fd = session_open(server);
     if (server_fd < 0)
-        return EXIT_FAILURE;
-    exit_code = submit_task(server_fd, &task);
+        return EXIT_CLIENT_FAILED;
+    exit_code = submit_task(server_fd, server, &task);
     close(server_fd);
     return exit_code;
 }
