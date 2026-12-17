@@ -13,6 +13,7 @@
 #include <netinet/in.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -158,6 +159,52 @@ static inline int recv_packet(int fd, pkt_header_t *header_out,
     }
     *payload_out = payload;
     return TRANSPORT_OK;
+}
+
+/* Send one file: FILE_BEGIN (u32 size, then its name without the folder),
+ * followed by FILE_DATA chunks. */
+static inline int send_file(int fd, uint32_t job_id, const char *path)
+{
+    static uint8_t chunk[CHUNK_SIZE];
+    uint8_t begin[4 + 2 + MAX_FILENAME];
+    const char *last_slash = strrchr(path, '/');
+    const char *name = last_slash ? last_slash + 1 : path;
+    size_t name_len = strlen(name);
+    FILE *file = fopen(path, "rb");
+    long size = -1;
+    uint32_t remaining;
+    int result;
+
+    if (!file)
+        return TRANSPORT_ERR;
+    if (fseek(file, 0, SEEK_END) == 0)
+        size = ftell(file);
+    if (size < 0 || size > (long)MAX_INPUT_FILE || name_len > MAX_FILENAME) {
+        fclose(file);
+        return TRANSPORT_ERR;
+    }
+    rewind(file);
+    remaining = (uint32_t)size;
+
+    put_u32(begin, remaining);
+    put_u16(begin + 4, (uint16_t)name_len);
+    memcpy(begin + 6, name, name_len);
+    result = send_packet(fd, MSG_FILE_BEGIN, job_id, begin,
+                         (uint32_t)(6 + name_len));
+
+    while (result == TRANSPORT_OK && remaining > 0) {
+        size_t wanted = remaining < CHUNK_SIZE ? remaining : CHUNK_SIZE;
+        size_t count = fread(chunk, 1, wanted, file);
+
+        if (count == 0) /* the file shrank while we were reading it */
+            result = TRANSPORT_ERR;
+        else
+            result = send_packet(fd, MSG_FILE_DATA, job_id, chunk,
+                                 (uint32_t)count);
+        remaining -= (uint32_t)count;
+    }
+    fclose(file);
+    return result;
 }
 
 #endif /* LANTASKER_CLIENT_SHIM_H */
