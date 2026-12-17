@@ -5,6 +5,7 @@
 #   make test         build and run unit tests (tests/unit/test_*.c)
 #   make integration  run tests/integration/run_local.sh
 #   make test-server  test bin/server against fake workers/clients (python3)
+#   make test-client  test bin/client against bin/server (python3)
 #   make debug        clean rebuild with -O0 and ASan/UBSan
 #   make clean        remove build/ and bin/
 #   make distclean    clean + runtime dirs (staging/, workdir.*/)
@@ -46,7 +47,7 @@ MISSING := $(filter-out $(READY),$(PROGS))
 ALL_OBJS := $(COMMON_OBJS) $(SERVER_OBJS) $(WORKER_OBJS) $(CLIENT_OBJS) \
             $(TEST_SRCS:%.c=$(BUILD)/%.o)
 
-.PHONY: all $(PROGS) tests test test-server integration debug clean distclean
+.PHONY: all $(PROGS) tests test test-server test-client integration debug clean distclean
 # Keep objects built through pattern-rule chains (e.g. test objects).
 .SECONDARY:
 
@@ -77,6 +78,10 @@ integration: all
 # Needs python3 and free ports; does not need the worker or client binaries.
 test-server: server
 	python3 tests/integration/test_server.py $(BIN)/server
+
+# Runs the real client and server, with fake workers.
+test-client: server client
+	python3 tests/integration/test_client.py $(BIN)/client $(BIN)/server
 
 debug:
 	$(MAKE) clean
