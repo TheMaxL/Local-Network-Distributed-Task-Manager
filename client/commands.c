@@ -5,8 +5,11 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
-/* TODO: placeholders until the connection code exists. */
+#include "session.h"
+
+/* TODO: status and cancel are placeholders; list only connects so far. */
 
 int cmd_status(const char *server, uint32_t job_id)
 {
@@ -17,7 +20,12 @@ int cmd_status(const char *server, uint32_t job_id)
 
 int cmd_list(const char *server)
 {
-    fprintf(stderr, "list jobs on %s: not implemented yet\n", server);
+    int server_fd = session_open(server);
+
+    if (server_fd < 0)
+        return EXIT_FAILURE;
+    fprintf(stderr, "connected to %s; list is not implemented yet\n", server);
+    close(server_fd);
     return EXIT_FAILURE;
 }
 
