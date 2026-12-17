@@ -55,10 +55,20 @@ static void test_bad_filename(void) {
     unlink(p);
 }
 
+static void test_timeout_too_large(void) {
+    const char *p = write_cfg("CMD=true\nTimeout=99999\n");
+    taskcfg_t c;
+    TEST_ASSERT_EQ(taskcfg_parse(p, &c), 0);
+    TEST_ASSERT_EQ(taskcfg_validate(&c), -1);
+    taskcfg_free(&c);
+    unlink(p);
+}
+
 int main(void) {
     RUN_TEST(test_basic);
     RUN_TEST(test_missing_cmd);
     RUN_TEST(test_default_timeout);
     RUN_TEST(test_bad_filename);
+    RUN_TEST(test_timeout_too_large);
     TEST_SUMMARY();
 }

@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include "config.h"
 
+#define TASKCFG_MAX_TIMEOUT_S 86400
+
 typedef struct {
     char  *cmd;                 /* CMD=... (required) */
     char **inputs;              /* Inputs=a,b,c (optional) */

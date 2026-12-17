@@ -74,6 +74,7 @@ int taskcfg_parse(const char *path, taskcfg_t *out) {
 
 int taskcfg_validate(const taskcfg_t *cfg) {
     if (!cfg || !cfg->cmd || !*cfg->cmd) return -1;
+    if (cfg->timeout_s <= 0 || cfg->timeout_s > TASKCFG_MAX_TIMEOUT_S) return -1;
     if (cfg->n_inputs < 0 || cfg->n_inputs > MAX_INPUTS) return -1;
     for (int i = 0; i < cfg->n_inputs; i++) {
         if (!is_valid_filename(cfg->inputs[i])) return -1;
